@@ -102,11 +102,14 @@ export const getCurrentUserJobs = async (
             parameters.push({ name: '@status', value: status})
         }
 
-        if (sort == 'created'){
-            query += ` ORDER BY c.createdAt DESC`
-        }
-        else{
+        if (sort === 'scheduled' || sort === 'scheduledAt') {
+            query += ` ORDER BY c.scheduledAt ASC`
+        } else if (sort === '-scheduledAt') {
             query += ` ORDER BY c.scheduledAt DESC`
+        } else if (sort === 'createdAt') {
+            query += ` ORDER BY c.createdAt ASC`
+        } else {
+            query += ` ORDER BY c.createdAt DESC`
         }
 
         const { resources: jobs } = await jobsContainer.items.query({

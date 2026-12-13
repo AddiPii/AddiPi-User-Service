@@ -34,7 +34,7 @@ export const getCompletedJobs = async (
         let query: string =  `
             SELECT TOP 5 * FROM c WHERE
             c.status = 'completed'
-            ORDER BY c.updatedAt DESC
+            ORDER BY c.completedAt DESC
             `
         
         if (limit || typeof(limit) === 'string' || !isNaN(parseInt(limit))){
