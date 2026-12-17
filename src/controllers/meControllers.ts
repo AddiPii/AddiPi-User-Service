@@ -92,6 +92,10 @@ export const getCurrentUserJobs = async (
         const status = req.query.status
         const sort = req.query.sort
 
+        if (status !== undefined && typeof status !== 'string') {
+            return res.status(400).json({ error: 'Invalid status parameter' })
+        }
+
         let query = `SELECT * FROM c WHERE c.userId = @userId`
         const parameters: Array<{ name: string, value: any }> = [
             { name: '@userId', value: authUser.userId }
