@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { jobsContainer } from "../services/containers";
 import { Job } from "../type";
+import { buildCompletedJobsQuery, QueryValidationError } from "../helpers/jobQueryBuilder";
 
 
 export const getUpcommingJobs = async (
@@ -25,26 +26,20 @@ export const getUpcommingJobs = async (
 
 
 export const getCompletedJobs = async (
-    req: Request<{}, unknown, {}, { limit: string }>,
+    req: Request<{}, unknown, {}, { limit?: string }>,
     res: Response<{ jobs: Array<Job>, count: number } | { error: string }>
 ): Promise<void> => {
     try {
-        const { limit } = req.query
+        const { querySpec } = buildCompletedJobsQuery(req.query.limit)
 
-        let query: string =  `
-            SELECT TOP 5 * FROM c WHERE
-            c.status = 'completed'
-            ORDER BY c.completedAt DESC
-            `
-        
-        if (limit || typeof(limit) === 'string' || !isNaN(parseInt(limit))){
-            query = query.replace('5', limit)
-        }
-
-        const { resources: jobs } = await jobsContainer.items.query(query).fetchAll()
+        const { resources: jobs } = await jobsContainer.items.query(querySpec).fetchAll()
         
         res.json({jobs, count: jobs.length})
     } catch (err) {
+        if (err instanceof QueryValidationError) {
+            res.status(400).json({ error: err.message })
+            return
+        }
         console.log('Get recent completed jobs error:', err)
         res.status(500).json({ error: 'Internal server error' })
     }
