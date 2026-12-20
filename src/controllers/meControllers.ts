@@ -144,15 +144,17 @@ res: Response<{stats: any} | {error: string}>
             failed: `SELECT VALUE COUNT(1) FROM c WHERE c.userId = @userId AND c.status = 'failed'`
         }
 
-        const stats: any = {}
+        const entries = await Promise.all(
+            Object.entries(queries).map(async ([key, query]) => {
+                const { resources } = await jobsContainer.items.query({
+                    query,
+                    parameters: [{ name: '@userId', value: authUser.userId }]
+                }).fetchAll()
+                return [key, resources[0] || 0] as const
+            })
+        )
 
-        for (const [key, query] of Object.entries(queries)){
-            const { resources } = await jobsContainer.items.query({
-                query,
-                parameters: [{ name: '@userId', value: authUser.userId }]
-            }).fetchAll()
-            stats[key] = resources[0] || 0
-        }
+        const stats: any = Object.fromEntries(entries)
         
         res.json(stats)
     } catch (err) {
