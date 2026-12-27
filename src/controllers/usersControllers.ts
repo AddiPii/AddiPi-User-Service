@@ -3,37 +3,46 @@ import { jobsContainer, usersContainer } from '../services/containers'
 import type { Job, User } from '../type'
 import getLocalISO from '../helpers/getLocalISO'
 import { AuthUser } from '../middleware/mwTypes'
+import {
+    buildPaginatedUsersQuery,
+    buildAdminUserJobsQuery,
+    QueryValidationError,
+} from '../helpers/jobQueryBuilder'
 
 
 export const getAllUsers = async (
-    req: Request<{}, unknown, {}, {sort?: string, limit?: string}>,
-    res: Response<{error: string} | {users: Array<User>, count: number}>
+    req: Request<{}, unknown, {}, {sort?: string, limit?: string, offset?: string}>,
+    res: Response<{error: string} | {users: Array<User>, count: number, total: number, limit: number, offset: number, hasMore: boolean}>
 ): Promise<void | Response<{error: string}>> => {
     try {
-        const { sort }: { sort?: string | undefined } = req.query
+        const { querySpec, countQuerySpec, limit, offset } = buildPaginatedUsersQuery(req.query)
 
-        const limit: number = Math.min(Math.max(
-            parseInt(req.query.limit as string || '50', 10), 1), 100)
-        let query: string = 'SELECT * FROM c ORDER BY c.createdAt'
-
-        if ( sort === "ASC" || sort === "asc" ){
-            query += " ASC"
-        } else {
-            query += " DESC"
-        }
-        
-        const { resources: users } = await usersContainer.items.query(query, {
-            maxItemCount: limit
-        }).fetchAll()
+        const [{ resources: users }, { resources: countResources }] = await Promise.all([
+            usersContainer.items.query<User>(querySpec).fetchAll(),
+            usersContainer.items.query<number>(countQuerySpec).fetchAll(),
+        ])
 
         const usersWithoutPassword: Array<User> = users.map((u: User): User => {
             const { password, ...userWithoutPassword } = u
             return userWithoutPassword
         })
-        
-        res.json({ users: usersWithoutPassword, count: usersWithoutPassword.length})
+
+        const total = Number(countResources[0] ?? 0)
+        const hasMore = offset + usersWithoutPassword.length < total
+
+        res.json({
+            users: usersWithoutPassword,
+            count: usersWithoutPassword.length,
+            total,
+            limit,
+            offset,
+            hasMore,
+        })
 
     } catch (error) {
+        if (error instanceof QueryValidationError) {
+            return res.status(400).json({ error: error.message })
+        }
         console.error('Get all users error ', error)
         res.status(500).json({ error: 'Internal server error' })
     }
@@ -165,43 +174,27 @@ export const deleteUser = async (
 }
 
 export const getUserJobs = async (
-    req: Request<{ userId: string }, unknown, {}, { sort?: string, limit?: string}>,
-    res: Response<{ error: string } | { jobs: Array<Job>, count: number }>
+    req: Request<{ userId: string }, unknown, {}, { sort?: string, limit?: string, offset?: string}>,
+    res: Response<{ error: string } | { jobs: Array<Job>, count: number, total: number, limit: number, offset: number, hasMore: boolean }>
 ): Promise<void | Response<{error: string}>> => {
     try {
         const { userId } = req.params
-        const { sort } = req.query
-        const limit: number = Math.min(Math.max(
-            parseInt(req.query.limit as string || '50', 10), 1), 100)
-        
-        let id: string
+        const { querySpec, countQuerySpec, limit, offset } = buildAdminUserJobsQuery(userId, req.query)
 
-        if (userId.includes('@uwr.edu.pl')){
-            id = 'userEmail'
-        } else{
-            id = 'userId'
-        }
+        const [{ resources: jobs }, { resources: countResources }] = await Promise.all([
+            jobsContainer.items.query<Job>(querySpec).fetchAll(),
+            jobsContainer.items.query<number>(countQuerySpec).fetchAll(),
+        ])
 
-        let query: string = `SELECT * FROM c WHERE c.${id} = @userId ORDER BY c.createdAt`
-        
-        if ( sort === "ASC" || sort === "asc" ){
-            query += " ASC"
-        } else {
-            query += " DESC"
-        }
+        const total = Number(countResources[0] ?? 0)
+        const hasMore = offset + jobs.length < total
 
-        const parameters: Array<{name: string, value: string}> = [{
-            name: '@userId', value: userId
-        }]
+        res.json({ jobs, count: jobs.length, total, limit, offset, hasMore })
 
-        const { resources: jobs }: {resources: Array<Job>} = await jobsContainer.items.query({
-            query,
-            parameters
-        }, { maxItemCount: limit }).fetchAll()
-
-        res.json({ jobs, count: jobs.length })
-        
     } catch (err) {
+        if (err instanceof QueryValidationError) {
+            return res.status(400).json({ error: err.message })
+        }
         console.error('Get user\'s job error ', err)
         res.status(500).json({ error: 'Internal server error' })
     }
