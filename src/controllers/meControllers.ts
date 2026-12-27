@@ -3,6 +3,7 @@ import { AuthUser } from "../middleware/mwTypes"
 import { jobsContainer, usersContainer } from "../services/containers"
 import { User } from "../type"
 import getLocalISO from "../helpers/getLocalISO"
+import { buildCurrentUserJobsQuery, QueryValidationError } from "../helpers/jobQueryBuilder"
 
 
 export const getCurrentUser = async (
@@ -79,51 +80,30 @@ export const editCurrentUser = async (
 
 
 export const getCurrentUserJobs = async (
-    req: Request<{}, unknown, {}, {limit?: string, status?: string, sort?: string}>,
-    res: Response<{jobs: any, count:number} | {error: string}>
+    req: Request<{}, unknown, {}, {limit?: string, offset?: string, status?: string, sort?: string}>,
+    res: Response<{jobs: any, count: number, total: number, limit: number, offset: number, hasMore: boolean} | {error: string}>
 ): Promise<void | Response<{error: string}>> => {
     try {
         if (!(req as any).user){
             return res.status(401).json({error: 'Unauthorized'})
         }
-        const  authUser: AuthUser = (req as any).user as AuthUser
-        const limit = Math.min(Math.max(
-            parseInt(req.query.limit as string || '50', 10), 1), 100)
-        const status = req.query.status
-        const sort = req.query.sort
+        const authUser: AuthUser = (req as any).user as AuthUser
+        const { querySpec, countQuerySpec, limit, offset } = buildCurrentUserJobsQuery(authUser.userId, req.query)
 
-        if (status !== undefined && typeof status !== 'string') {
-            return res.status(400).json({ error: 'Invalid status parameter' })
-        }
+        const [{ resources: jobs }, { resources: countResources }] = await Promise.all([
+            jobsContainer.items.query(querySpec).fetchAll(),
+            jobsContainer.items.query<number>(countQuerySpec).fetchAll(),
+        ])
 
-        let query = `SELECT * FROM c WHERE c.userId = @userId`
-        const parameters: Array<{ name: string, value: any }> = [
-            { name: '@userId', value: authUser.userId }
-        ]
+        const total = Number(countResources[0] ?? 0)
+        const hasMore = offset + jobs.length < total
 
-        if (status){
-            query += ` AND c.status = @status`
-            parameters.push({ name: '@status', value: status})
-        }
-
-        if (sort === 'scheduled' || sort === 'scheduledAt') {
-            query += ` ORDER BY c.scheduledAt ASC`
-        } else if (sort === '-scheduledAt') {
-            query += ` ORDER BY c.scheduledAt DESC`
-        } else if (sort === 'createdAt') {
-            query += ` ORDER BY c.createdAt ASC`
-        } else {
-            query += ` ORDER BY c.createdAt DESC`
-        }
-
-        const { resources: jobs } = await jobsContainer.items.query({
-            query,
-            parameters
-        }, {maxItemCount: limit}).fetchAll()
-
-        res.json({ jobs, count: jobs.length })
+        res.json({ jobs, count: jobs.length, total, limit, offset, hasMore })
         
     } catch (err) {
+        if (err instanceof QueryValidationError) {
+            return res.status(400).json({ error: err.message })
+        }
         console.error('Get user jobs error:', err);
         res.status(500).json({ error: 'Internal server error' });
     }
